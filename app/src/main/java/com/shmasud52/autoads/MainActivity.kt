@@ -262,13 +262,24 @@ private fun authRequest(email: String, password: String, signup: Boolean): Pair<
 } catch (e: Exception) { Pair("", e.message ?: "Network error") }
 
 private fun syncProvider(token: String, provider: String, slot: String): Boolean = try {
-    val payload = JSONArray().put(JSONObject().put("provider_key", "gigapub").put("display_name", provider)
-        .put("account_label", if (slot.isBlank()) "Not configured" else "Website slot configured").put("is_enabled", slot.isNotBlank()))
-    val c = (URL("$SB_URL/rest/v1/ad_providers?on_conflict=user_id,provider_key").openConnection() as HttpURLConnection).apply {
-        requestMethod = "POST"; doOutput = true; connectTimeout = 15000; readTimeout = 15000
+    val encoded = token.split(".").getOrNull(1) ?: return false
+    val userId = JSONObject(String(android.util.Base64.decode(encoded, android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING))).optString("sub")
+    if (userId.isBlank()) return false
+    val query = "$SB_URL/rest/v1/ad_providers?select=id&provider_key=eq.gigapub&user_id=eq.$userId"
+    val check = (URL(query).openConnection() as HttpURLConnection).apply {
+        requestMethod = "GET"; connectTimeout = 15000; readTimeout = 15000
         setRequestProperty("apikey", SB_KEY); setRequestProperty("Authorization", "Bearer $token")
-        setRequestProperty("Content-Type", "application/json"); setRequestProperty("Prefer", "resolution=merge-duplicates,return=minimal")
     }
-    c.outputStream.use { it.write(payload.toString().toByteArray()) }
+    val existing = (if (check.responseCode in 200..299) check.inputStream else check.errorStream).bufferedReader().use { JSONArray(it.readText()) }
+    val body = JSONObject().put("user_id", userId).put("provider_key", "gigapub").put("display_name", provider)
+        .put("account_label", if (slot.isBlank()) "Not configured" else "Website slot configured").put("is_enabled", slot.isNotBlank())
+    val endpoint = if (existing.length() > 0) "$SB_URL/rest/v1/ad_providers?id=eq." + existing.getJSONObject(0).getString("id") else "$SB_URL/rest/v1/ad_providers"
+    val c = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+        requestMethod = if (existing.length() > 0) "PATCH" else "POST"
+        doOutput = true; connectTimeout = 15000; readTimeout = 15000
+        setRequestProperty("apikey", SB_KEY); setRequestProperty("Authorization", "Bearer $token")
+        setRequestProperty("Content-Type", "application/json"); setRequestProperty("Prefer", "return=minimal")
+    }
+    c.outputStream.use { it.write(body.toString().toByteArray()) }
     c.responseCode in 200..299
 } catch (_: Exception) { false }
