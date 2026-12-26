@@ -287,7 +287,7 @@ private fun syncProvider(token: String, provider: String, slot: String): Boolean
                 if (body != null) connection.outputStream.use { it.write(body.toString().toByteArray()) }
                 val code = connection.responseCode
                 val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                Pair(code, stream?.bufferedReader()?.use { it.readText() } ?: "")
+                return Pair(code, stream?.bufferedReader()?.use { it.readText() } ?: "")
             }
             val providerPath = "/rest/v1/ad_providers?select=id&provider_key=eq.gigapub&user_id=eq.$userId"
             val providerRows = JSONArray(request(providerPath, "GET").second)
