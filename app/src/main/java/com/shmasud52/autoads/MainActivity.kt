@@ -71,7 +71,7 @@ private fun AutoAdsApp() {
     var showAd by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf(prefs.getString("email", "") ?: "") }
     var password by remember { mutableStateOf("") }
-    var accessToken by remember { mutableStateOf(prefs.getString("access_token", "") ?: "") }
+    var accessToken by remember { mutableStateOf("") }
     var accountMessage by remember { mutableStateOf(if (accessToken.isBlank()) "Not connected" else "Account connected") }
     var busy by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -151,7 +151,17 @@ private fun AutoAdsApp() {
                                 OutlinedTextField(value = projectId, onValueChange = { projectId = it.trim() }, label = { Text("Optional Project ID (TMA only)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                                 OutlinedTextField(value = siteOrigin, onValueChange = { siteOrigin = it.trim() }, label = { Text("Approved website origin (https://...)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                                 Text("Use the Website Monetization slot hash for this Android WebView flow. A Telegram Mini App Project ID is not a replacement. Your website/domain must be approved by Giga.pub.", color = Muted, fontSize = 12.sp)
-                                Button(onClick = { save(); notice = "Ad settings saved on this device" }, modifier = Modifier.fillMaxWidth()) { Text("Save settings") }
+                                Button(onClick = {
+                                    save()
+                                    if (accessToken.isNotBlank()) {
+                                        busy = true
+                                        scope.launch {
+                                            val ok = withContext(Dispatchers.IO) { syncProvider(accessToken, provider, slot) }
+                                            busy = false
+                                            notice = if (ok) "Settings saved and synced" else "Saved on this device; backend sync failed"
+                                        }
+                                    } else notice = "Ad settings saved on this device"
+                                }, modifier = Modifier.fillMaxWidth()) { Text("Save settings") }
                             } }
                             item { PanelCard {
                                 Text("Daily controls", fontWeight = FontWeight.SemiBold)
@@ -173,7 +183,7 @@ private fun AutoAdsApp() {
                                         val result = withContext(Dispatchers.IO) { authRequest(email, password, false) }
                                         busy = false
                                         if (result.first.isNotBlank()) {
-                                            accessToken = result.first; prefs.edit().putString("access_token", accessToken).putString("email", email).apply()
+                                            accessToken = result.first; prefs.edit().putString("email", email).apply()
                                             accountMessage = "Signed in"
                                             val ok = withContext(Dispatchers.IO) { syncProvider(accessToken, provider, slot) }
                                             accountMessage = if (ok) "Connected • provider saved" else "Connected • remote provider save failed"
@@ -189,7 +199,7 @@ private fun AutoAdsApp() {
                                         else accountMessage = result.second
                                     }
                                 }, modifier = Modifier.fillMaxWidth()) { Text("Create account") }
-                                if (accessToken.isNotBlank()) OutlinedButton(onClick = { accessToken = ""; prefs.edit().remove("access_token").apply(); accountMessage = "Signed out" }, modifier = Modifier.fillMaxWidth()) { Text("Sign out") }
+                                if (accessToken.isNotBlank()) OutlinedButton(onClick = { accessToken = ""; Unit; accountMessage = "Signed out" }, modifier = Modifier.fillMaxWidth()) { Text("Sign out") }
                                 Text("Password is sent to Supabase Auth over HTTPS and is not stored by this app. Database: Auto Ads Manager only.", color = Muted, fontSize = 11.sp)
                             } }
                         }
