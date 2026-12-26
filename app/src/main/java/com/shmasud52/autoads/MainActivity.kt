@@ -277,24 +277,39 @@ private fun syncProvider(token: String, provider: String, slot: String): Boolean
         val decoded = if (encoded.isBlank()) "" else String(android.util.Base64.decode(encoded, android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING))
         val userId = JSONObject(decoded).optString("sub")
         if (userId.isBlank()) false else {
-            val query = "$SB_URL/rest/v1/ad_providers?select=id&provider_key=eq.gigapub&user_id=eq.$userId"
-            val check = (URL(query).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"; connectTimeout = 15000; readTimeout = 15000
-                setRequestProperty("apikey", SB_KEY); setRequestProperty("Authorization", "Bearer $token")
+            fun request(path: String, method: String, body: JSONObject? = null): Pair<Int, String> {
+                val connection = (URL(SB_URL + path).openConnection() as HttpURLConnection).apply {
+                    requestMethod = method; connectTimeout = 15000; readTimeout = 15000
+                    setRequestProperty("apikey", SB_KEY); setRequestProperty("Authorization", "Bearer $token")
+                    setRequestProperty("Content-Type", "application/json"); setRequestProperty("Prefer", "return=minimal")
+                    if (body != null) doOutput = true
+                }
+                if (body != null) connection.outputStream.use { it.write(body.toString().toByteArray()) }
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                Pair(code, stream?.bufferedReader()?.use { it.readText() } ?: "")
             }
-            val checkBody = (if (check.responseCode in 200..299) check.inputStream else check.errorStream).bufferedReader().use { it.readText() }
-            val existing = JSONArray(checkBody)
-            val body = JSONObject().put("user_id", userId).put("provider_key", "gigapub").put("display_name", provider)
-                .put("account_label", if (slot.isBlank()) "Not configured" else "Website slot configured").put("is_enabled", slot.isNotBlank())
-            val endpoint = if (existing.length() > 0) "$SB_URL/rest/v1/ad_providers?id=eq." + existing.getJSONObject(0).getString("id") else "$SB_URL/rest/v1/ad_providers"
-            val c = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-                requestMethod = if (existing.length() > 0) "PATCH" else "POST"
-                doOutput = true; connectTimeout = 15000; readTimeout = 15000
-                setRequestProperty("apikey", SB_KEY); setRequestProperty("Authorization", "Bearer $token")
-                setRequestProperty("Content-Type", "application/json"); setRequestProperty("Prefer", "return=minimal")
+            val providerPath = "/rest/v1/ad_providers?select=id&provider_key=eq.gigapub&user_id=eq.$userId"
+            val providerRows = JSONArray(request(providerPath, "GET").second)
+            val providerBody = JSONObject().put("user_id", userId).put("provider_key", "gigapub")
+                .put("display_name", provider).put("account_label", if (slot.isBlank()) "Not configured" else "Website slot configured")
+                .put("is_enabled", slot.isNotBlank())
+            val providerWrite = if (providerRows.length() > 0) {
+                request("/rest/v1/ad_providers?id=eq." + providerRows.getJSONObject(0).getString("id"), "PATCH", providerBody)
+            } else request("/rest/v1/ad_providers", "POST", providerBody)
+            if (providerWrite.first !in 200..299) false else {
+                val currentProvider = JSONArray(request(providerPath, "GET").second)
+                val providerId = currentProvider.getJSONObject(0).getString("id")
+                val unitPath = "/rest/v1/ad_units?select=id&provider_id=eq.$providerId&user_id=eq.$userId"
+                val units = JSONArray(request(unitPath, "GET").second)
+                val unitBody = JSONObject().put("user_id", userId).put("provider_id", providerId)
+                    .put("unit_name", "Giga.pub Website Ad").put("ad_format", "interstitial")
+                    .put("placement_id", slot).put("is_enabled", slot.isNotBlank())
+                val unitWrite = if (units.length() > 0) {
+                    request("/rest/v1/ad_units?id=eq." + units.getJSONObject(0).getString("id"), "PATCH", unitBody)
+                } else request("/rest/v1/ad_units", "POST", unitBody)
+                unitWrite.first in 200..299
             }
-            c.outputStream.use { it.write(body.toString().toByteArray()) }
-            c.responseCode in 200..299
         }
     } catch (_: Exception) { false }
 }
